@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
+# Reproducible Linux C++20 / Qt6 / KF6 / MLT 7.38+ / OTIO development & headless test image for PixelCut.
+FROM archlinux:latest
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    QT_QPA_PLATFORM=offscreen \
+    XDG_RUNTIME_DIR=/tmp/runtime-root
+
+RUN pacman -Syu --noconfirm && \
+    pacman -S --noconfirm --needed \
+      base-devel cmake ninja git pkgconf \
+      extra-cmake-modules kdoctools shared-mime-info \
+      qt6-base qt6-declarative qt6-multimedia qt6-networkauth qt6-svg qt6-tools qt6-imageformats \
+      karchive kbookmarks kcodecs kcolorscheme kcompletion kconfig kconfigwidgets \
+      kcoreaddons kcrash kdbusaddons kddockwidgets kfilemetadata kguiaddons \
+      ki18n kiconthemes kio kitemviews knewstuff knotifications knotifyconfig \
+      ktextwidgets kwidgetsaddons kxmlgui purpose solid qqc2-desktop-style breeze-icons \
+      mlt ffmpeg frei0r-plugins opentimelineio imath ladspa rubberband sox \
+      python python-pip python-pytest uv \
+    && pacman -Scc --noconfirm && \
+    mkdir -p /tmp/runtime-root && chmod 700 /tmp/runtime-root
+
+WORKDIR /workspace
+CMD ["/bin/bash"]

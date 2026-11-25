@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=PixelCut
+GenericName=Video Editor
+Comment=AI-automatable nonlinear video editor powered by MLT and MCP
+Exec=pixelcut %F
+Icon=kdenlive
+Type=Application
+Terminal=false
+MimeType=application/x-kdenlive;
+Categories=Qt;KDE;AudioVideo;AudioVideoEditing;
+StartupNotify=true
+Keywords=video;editor;nonlinear;mlt;mcp;pixelcut;kdenlive;
