@@ -260,7 +260,8 @@ enum MonitorSceneType {
     MonitorSplitTrack,
     MonitorSceneAutoMask,
     MonitorSceneRotatedGeometry,
-    MonitorSceneAudio
+    MonitorSceneAudio,
+    MonitorSceneHouse
 };
 Q_ENUM_NS(MonitorSceneType)
 } // namespace SceneType

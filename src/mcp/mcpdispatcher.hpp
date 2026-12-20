@@ -78,6 +78,7 @@ private:
     RpcResult handleProjectOpen(const QJsonObject &params);
     RpcResult handleProjectSave(const QJsonObject &params);
     RpcResult handleProjectSetProfile(const QJsonObject &params);
+    RpcResult handleProjectSetFloor(const QJsonObject &params);
     RpcResult handleProjectOtioExport(const QJsonObject &params);
 
     RpcResult handleBinImportMedia(const QJsonObject &params);

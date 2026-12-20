@@ -5,7 +5,8 @@
 
 set -euo pipefail
 
-CRAFT_ROOT="${CRAFT_ROOT:-/Volumes/MICRON_250GB/CraftRoot}"
+# Hollywood is the nickname for this KDE Craft install. The files live in CraftRoot.
+CRAFT_ROOT="${CRAFT_ROOT:-/Volumes/MICRON_250GB/Hollywood}"
 SRC_DIR="${SRC_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 BUILD_DIR="${BUILD_DIR:-/Volumes/MICRON_250GB/pixelcut-build}"
 INSTALL_DIR="${INSTALL_DIR:-/Volumes/MICRON_250GB/Applications}"
@@ -23,7 +24,7 @@ if [ ! -d "${CRAFT_ROOT}" ]; then
     Bootstrap KDE Craft onto the external volume first:
       mkdir -p "${CRAFT_ROOT}"
       curl -sSf https://raw.githubusercontent.com/KDE/craft/master/setup/CraftBootstrap.py -o /tmp/CraftBootstrap.py
-      python3 /tmp/CraftBootstrap.py --prefix "${CRAFT_ROOT}" --branch release/26.08
+      python3 /tmp/CraftBootstrap.py --prefix "${CRAFT_ROOT}" --branch master
       source "${CRAFT_ROOT}/craft/craftenv.sh"
       craft --install-deps kdenlive
 EOF
@@ -31,7 +32,10 @@ EOF
 fi
 
 # shellcheck disable=SC1091
+# craftenv.sh reads CRAFT_PYTHON_BIN before it is set.
+set +u
 source "${CRAFT_ROOT}/craft/craftenv.sh"
+set -u
 
 cmake -S "${SRC_DIR}" -B "${BUILD_DIR}" -G Ninja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -44,6 +48,35 @@ cmake -S "${SRC_DIR}" -B "${BUILD_DIR}" -G Ninja \
   -DBUILD_RUN_QMLLINT=OFF
 
 cmake --build "${BUILD_DIR}" -j "${JOBS}"
+# A local Craft build runs directly from the build tree. MLT looks for
+# plugins inside the macOS bundle, and Qt looks for app data in Resources.
+bundle="${BUILD_DIR}/bin/pixelcut.app/Contents"
+mkdir -p "$bundle/PlugIns" "$bundle/Resources/export"
+link_build_resource() {
+  if [[ ! -e "$1" ]]; then
+    echo "Missing build resource: $1" >&2
+    return 1
+  fi
+  if [[ -e "$2" || -L "$2" ]]; then
+    if [[ ! "$1" -ef "$2" ]]; then
+      echo "Preserving conflicting bundle resource: $2" >&2
+      return 1
+    fi
+  else
+    ln -s "$1" "$2"
+  fi
+}
+link_build_resource "$CRAFT_ROOT/plugins/mlt" "$bundle/PlugIns/mlt"
+link_build_resource "$CRAFT_ROOT/plugins/frei0r-1" "$bundle/PlugIns/frei0r-1"
+link_build_resource "$CRAFT_ROOT/share/mlt" "$bundle/Resources/mlt"
+link_build_resource "$BUILD_DIR/bin/kdenlive_render" "$bundle/MacOS/kdenlive_render"
+link_build_resource "$SRC_DIR/data/profiles.xml" "$bundle/Resources/export/profiles.xml"
+link_build_resource "$SRC_DIR/data/effects/templates" "$bundle/Resources/effect-templates"
+for asset in effects transitions layouts; do
+  link_build_resource "$SRC_DIR/data/$asset" "$bundle/Resources/$asset"
+done
 echo "[+] Build succeeded. Running headless MCP C++ tests..."
-QT_QPA_PLATFORM=offscreen ctest --test-dir "${BUILD_DIR}" -R "mcp" --output-on-failure || true
+MLT_PROFILES_PATH="${CRAFT_ROOT}/share/mlt/profiles" MLT_REPOSITORY="${CRAFT_ROOT}/plugins/mlt" \
+  MLT_DATA="${CRAFT_ROOT}/share/mlt" QT_QPA_PLATFORM=offscreen \
+  ctest --test-dir "${BUILD_DIR}" -R "^mcptest$" --no-tests=error --output-on-failure
 echo "[+] To install app bundle: cmake --install ${BUILD_DIR}"

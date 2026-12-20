@@ -1533,7 +1533,11 @@ void EffectStackModel::importEffects(const std::weak_ptr<Mlt::Service> &service,
                 }
                 builtin++;
             }
-            const QString effectId = qstrdup(filter->get("kdenlive_id"));
+            const QString effectId = QString::fromUtf8(filter->get("kdenlive_id"));
+            if (!EffectsRepository::get()->exists(effectId)) {
+                pCore->displayMessage(i18n("Cannot load missing effect %1.", effectId), ErrorMessage);
+                continue;
+            }
             if (m_ownerId.type == KdenliveObjectType::TimelineClip && EffectsRepository::get()->isUnique(effectId) && hasFilter(effectId)) {
                 pCore->displayMessage(i18n("Effect %1 cannot be added twice.", EffectsRepository::get()->getName(effectId)), ErrorMessage);
                 continue;

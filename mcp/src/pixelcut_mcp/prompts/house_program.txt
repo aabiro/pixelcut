@@ -1,0 +1,6 @@
+The house program is a card, not a dashboard.
+Title: {title}
+Tone: {tone}
+Length: {target_seconds} seconds
+Acts: {acts}
+Their words stay. Music stays off the line.

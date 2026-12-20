@@ -126,7 +126,7 @@ class VideoPerceptionEngine:
             "-show_streams",
             str(p),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=45)
         raw = json.loads(res.stdout)
         fmt = raw.get("format", {})
         streams = raw.get("streams", [])
@@ -163,7 +163,7 @@ class VideoPerceptionEngine:
             "width": width,
             "height": height,
             "fps": round(fps, 4),
-            "frame_count": int(round(duration * fps)) if duration and fps else 0,
+            "frame_count": int((v_stream or {}).get("nb_frames") or round(duration * fps)),
             "video_codec": v_codec,
             "pix_fmt": pix_fmt,
             "audio_streams": [
@@ -189,7 +189,7 @@ class VideoPerceptionEngine:
             "-f", "null",
             "-",
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=900)
         cuts: list[float] = []
         for match in re.finditer(r"pts_time:([0-9]+(?:\.[0-9]+)?)", res.stderr):
             t = float(match.group(1))
@@ -204,9 +204,9 @@ class VideoPerceptionEngine:
         if max_seconds is not None:
             cmd += ["-t", str(max_seconds)]
         cmd += ["-vn", "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "pipe:1"]
-        res = subprocess.run(cmd, capture_output=True)
-        if res.returncode != 0 or not res.stdout:
-            return np.zeros(0, dtype=np.float32)
+        res = subprocess.run(cmd, capture_output=True, check=True, timeout=600)
+        if not res.stdout:
+            raise ValueError("The audio decoder returned no samples.")
         return np.frombuffer(res.stdout, dtype=np.float32).copy()
 
     def sample_frame_metrics(self, media_path: str | Path, timestamps: list[float], thumb_w: int = 160, thumb_h: int = 90) -> list[dict[str, float]]:
@@ -228,11 +228,10 @@ class VideoPerceptionEngine:
                 "-pix_fmt", "rgb24",
                 "pipe:1",
             ]
-            res = subprocess.run(cmd, capture_output=True)
+            res = subprocess.run(cmd, capture_output=True, check=True, timeout=60)
             expected = thumb_w * thumb_h * 3
-            if res.returncode != 0 or len(res.stdout) < expected:
-                metrics.append({"sharpness": 0.0, "brightness": 0.0, "motion": 0.0})
-                continue
+            if len(res.stdout) != expected:
+                raise ValueError(f"Could not decode a complete video frame at {ts:.3f}s.")
 
             arr = np.frombuffer(res.stdout[:expected], dtype=np.uint8).reshape((thumb_h, thumb_w, 3)).astype(np.float32) / 255.0
             gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
@@ -299,7 +298,7 @@ class VideoPerceptionEngine:
                 cmd = [whisper_cli, str(p), "--model", model_size, "--output_format", "json", "--output_dir", td]
                 if language:
                     cmd += ["--language", language]
-                subprocess.run(cmd, capture_output=True, text=True, check=True)
+                subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=900)
                 json_file = Path(td) / f"{p.stem}.json"
                 if json_file.is_file():
                     data = json.loads(json_file.read_text(encoding="utf-8"))
@@ -592,10 +591,11 @@ class VideoPerceptionEngine:
                 "-vcodec", "png",
                 "pipe:1",
             ]
-            res = subprocess.run(cmd, capture_output=True)
-            if res.returncode == 0 and res.stdout:
-                tile = Image.open(io.BytesIO(res.stdout)).convert("RGB")
-                sheet.paste(tile, (x0, y0))
+            res = subprocess.run(cmd, capture_output=True, check=True, timeout=60)
+            if not res.stdout:
+                raise ValueError(f"No contact sheet frame at {ts:.3f}s.")
+            tile = Image.open(io.BytesIO(res.stdout)).convert("RGB")
+            sheet.paste(tile, (x0, y0))
 
             label = f"#{idx + 1}  {format_timecode(ts)}"
             # Dark semi-opaque pill header on tile

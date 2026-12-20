@@ -1,0 +1,5 @@
+Lay a beginning, a middle, and an end from the footage onto the PixelCut timeline.
+Use their words. Keep music off the line. Hold a pause only when the brief marks it.
+Target length: {target_seconds} seconds.
+Tone: {tone}
+Save the .kdenlive project. Do not call a generative model.

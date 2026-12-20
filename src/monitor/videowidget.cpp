@@ -215,7 +215,7 @@ void VideoWidget::setFixedImageSize(const QSize fixedSize)
 void VideoWidget::resizeVideo(int width, int height)
 {
     double x, y, w, h;
-    height -= m_displayRulerHeight;
+    height = qMax(1, height - m_displayRulerHeight);
     double this_aspect = double(width) / height;
 
     // Special case optimization to negate odd effect of sample aspect ratio
@@ -334,7 +334,7 @@ void VideoWidget::refreshRect()
 void VideoWidget::updateRulerHeight(int addedHeight)
 {
     m_displayRulerHeight =
-        m_rulerHeight > 0 ? int(QFontInfo(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont)).pixelSize() * 1.5) + addedHeight : 0;
+        m_rulerHeight + addedHeight;
     resizeVideo(width(), height());
 }
 
@@ -345,6 +345,9 @@ bool VideoWidget::isReady() const
 
 void VideoWidget::requestSeek(int position, bool noAudioScrub)
 {
+    if (!m_producer) {
+        return;
+    }
     m_producer->seek(position);
     if (!m_consumer) {
         return;
@@ -404,8 +407,9 @@ bool VideoWidget::checkFrameNumber(int pos, bool isPlaying)
                 m_isZoneMode = false;
                 setProducerSpeed(0);
                 m_consumer->set("refresh", 0);
-                m_proxy->setPosition(m_loopOut);
-                m_producer->seek(m_loopOut);
+                const int last = qBound(0, m_loopOut - 1, qMax(0, m_maxProducerPosition));
+                m_proxy->setCursorPosition(last);
+                m_producer->seek(last);
                 m_loopOut = 0;
                 return false;
             }
@@ -1241,29 +1245,29 @@ void VideoWidget::setProducerSpeed(double speed)
 
 bool VideoWidget::playZone(int in, int out, bool startFromIn, bool loop, bool zoneMode)
 {
-    double current_speed = m_producer->get_speed();
+    if (m_maxProducerPosition < INT_MAX) {
+        out = qMin(out, m_maxProducerPosition + 1);
+    }
+    if (!m_producer || !m_consumer || in < 0 || out <= in) {
+        return false;
+    }
+    const int current = getCurrentPos();
+    m_consumer->set("refresh", 0);
     setProducerSpeed(0);
+    resetZoneMode();
+    m_consumer->purge();
+    m_producer->seek(startFromIn || current < in || current >= out ? in : current);
+    if (!restartConsumer()) {
+        return false;
+    }
     m_loopOut = out;
     m_loopIn = in;
-    if (qFuzzyIsNull(current_speed)) {
-        if (startFromIn || getCurrentPos() > m_loopOut) {
-            m_producer->seek(m_loopIn);
-        }
-        m_consumer->start();
-        setProducerSpeed(1.0);
-        m_consumer->set("scrub_audio", 0);
-        m_consumer->set("refresh", 1);
-        m_consumer->set("volume", KdenliveSettings::volume() / 100.);
-    } else if (getCurrentPos() > m_loopOut) {
-        // Speed change, purge to reduce latency
-        m_consumer->set("refresh", 0);
-        m_producer->seek(m_loopIn);
-        m_consumer->purge();
-        setProducerSpeed(1.0);
-        m_consumer->set("refresh", 1);
-    }
     m_isZoneMode = zoneMode;
     m_isLoopMode = loop;
+    setProducerSpeed(1.0);
+    m_consumer->set("scrub_audio", 0);
+    m_consumer->set("volume", KdenliveSettings::volume() / 100.);
+    m_consumer->set("refresh", 1);
     return true;
 }
 
@@ -1307,7 +1311,9 @@ int VideoWidget::getCurrentPos() const
 void VideoWidget::setRulerInfo(int duration, const std::shared_ptr<MarkerSortModel> &model)
 {
     m_maxProducerPosition = duration;
-    rootObject()->setProperty("duration", duration);
+    if (rootObject()) {
+        rootObject()->setProperty("duration", duration);
+    }
     if (model != nullptr) {
         // we are resetting marker/snap model, reset zone
         rootContext()->setContextProperty("markersModel", model.get());

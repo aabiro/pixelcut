@@ -129,14 +129,21 @@ bool DocumentChecker::resolveProblemsWithGUI()
     if (onlySilent) {
         return true;
     }
-    Q_EMIT pCore->GUISetupDone();
-    DCResolveDialog *d = new DCResolveDialog(m_items, m_url);
-    // d->show(getInfoMessages());
-    if (d->exec() == QDialog::Rejected) {
-        return false;
+    QList<DocumentResource> items;
+    items.reserve(static_cast<qsizetype>(m_items.size()));
+    for (const DocumentResource &item : m_items) {
+        items.append(item);
     }
-
-    QList<DocumentResource> items = d->getItems();
+    if (!qApp->property("pixelcutHouse").toBool()) {
+        Q_EMIT pCore->GUISetupDone();
+        DCResolveDialog *d = new DCResolveDialog(m_items, m_url);
+        if (d->exec() == QDialog::Rejected) {
+            delete d;
+            return false;
+        }
+        items = d->getItems();
+        delete d;
+    }
 
     QDomNodeList producers = m_doc.elementsByTagName(QStringLiteral("producer"));
     QDomNodeList chains = m_doc.elementsByTagName(QStringLiteral("chain"));

@@ -369,6 +369,9 @@ int main(int argc, char *argv[])
     QCommandLineOption disableWelcome(QStringLiteral("no-welcome"), i18n("Do not show any welcome screen."));
     parser.addOption(disableWelcome);
 
+    QCommandLineOption houseOption(QStringLiteral("house"), i18n("Open the project monitor in the screening house."));
+    parser.addOption(houseOption);
+
     QCommandLineOption debugOption(QStringLiteral("debug"), i18n("Show some development specific features in the UI, disable all exclude lists for assets."));
     parser.addOption(debugOption);
 
@@ -609,11 +612,17 @@ int main(int argc, char *argv[])
 
     KDDockWidgets::initFrontend(KDDockWidgets::FrontendType::QtWidgets);
 
-    if (!Core::build(packageType, false, parser.isSet(debugOption), app.url.isEmpty() && clipsToLoad.isEmpty() && !parser.isSet(disableWelcome))) {
+    if (parser.isSet(houseOption)) {
+        app.setProperty("pixelcutHouse", true);
+    }
+    const bool showWelcome = app.url.isEmpty() && clipsToLoad.isEmpty() && !parser.isSet(disableWelcome) && !parser.isSet(houseOption);
+    if (!Core::build(packageType, false, parser.isSet(debugOption), showWelcome)) {
         // App is crashing, delete config files and restart
         result = EXIT_CLEAN_RESTART;
     } else {
         pCore->initGUI(parser.value(mltPathOption), app.url, clipsToLoad);
+        const QString renderError = Wizard::fixKdenliveRenderPath();
+        qInfo() << "PixelCut renderer:" << KdenliveSettings::kdenliverendererpath() << renderError;
 #ifdef BUILD_MCP_BRIDGE
         std::unique_ptr<PixelCutMcp::McpServer> guiMcpServer;
         if (KdenliveSettings::mcpEnabled() && !parser.isSet(noMcpOption)) {

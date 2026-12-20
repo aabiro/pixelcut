@@ -1,0 +1,3 @@
+Premiere renders the locked timeline and nothing else.
+Do not restyle, do not re-age, do not add music, do not ask the critic again.
+Output path: {output_path}

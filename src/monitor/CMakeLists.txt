@@ -28,6 +28,7 @@ set(kdenlive_SRCS
     monitor/monitormanager.cpp
     monitor/recmanager.cpp
     monitor/qmlmanager.cpp
+    monitor/houseactions.cpp
     monitor/monitorproxy.cpp
     monitor/view/qmliconprovider.cpp
     PARENT_SCOPE

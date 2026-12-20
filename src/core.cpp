@@ -347,7 +347,7 @@ void Core::buildSplash(bool firstRun, bool showWelcome, bool showCrashRecovery, 
         QObject::connect(pCore.get(), &Core::loadingMessageHide, &splash, &Splash::clearMessage, Qt::DirectConnection);*/
     }
     connect(this, &Core::loadingMessageNewStage, m_splash, &Splash::showProgressMessage, Qt::DirectConnection);
-    if (m_splash->hasEventLoop()) {
+    if (m_splash->hasEventLoop() && !qApp->property("pixelcutHouse").toBool()) {
         // Last startup crashed, so stop here until we have a change to reset the config file
         connect(m_splash, &Splash::releaseLock, this, [&]() {
             qDebug() << "::::::: EVENT LOOP RELEASED!!!\n\nSSSSSSSSSSSSSSSSSSSSSSSSSSSSS";
@@ -487,7 +487,21 @@ void Core::initGUI(const QString &MltPath, const QUrl &Url, const QStringList &c
     connect(this, &Core::displayBinMessage, this, &Core::displayBinMessagePrivate);
     connect(this, &Core::displayBinLogMessage, this, &Core::displayBinLogMessagePrivate);
 
-    if (m_splash && (m_splash->hasEventLoop() || m_splash->welcomeDisplayed())) {
+    if (qApp->property("pixelcutHouse").toBool()) {
+        m_mainWindow->move(80, 60);
+        m_mainWindow->resize(1280, 800);
+        m_mainWindow->show();
+        m_mainWindow->raise();
+        m_mainWindow->activateWindow();
+        if (m_splash) {
+            m_splash->fadeOut();
+        }
+        if (!Url.isEmpty()) {
+            QMetaObject::invokeMethod(m_projectManager, "openFile", Qt::QueuedConnection, Q_ARG(QUrl, Url));
+        } else {
+            QMetaObject::invokeMethod(m_projectManager, "slotLoadOnOpen", Qt::QueuedConnection);
+        }
+    } else if (m_splash && (m_splash->hasEventLoop() || m_splash->welcomeDisplayed())) {
         Q_EMIT mainWindowReady();
     } else if (m_splash == nullptr || !m_splash->welcomeDisplayed()) {
         QMetaObject::invokeMethod(pCore->projectManager(), "slotLoadOnOpen", Qt::QueuedConnection);

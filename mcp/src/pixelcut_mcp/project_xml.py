@@ -96,8 +96,16 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
         "colorspace": str(profile.colorspace),
     })
 
-    # Producers for bin items
+    seq = state["sequences"][state["active_sequence_id"]]
+    sequence_uuid = uuid.UUID(seq["uuid"])
+    tractor_id = f"{{{sequence_uuid}}}"
+    # MLT uses inclusive out points. The editor uses half-open frame ranges.
+    seq_duration = max(1, int(seq["duration_frames"]))
+    last_frame = frames_to_mlt_clock(seq_duration - 1, fps)
+
+    # Each timeline producer must resolve to exactly one bin clip by control UUID.
     bin_items: dict[str, dict[str, Any]] = state.get("bin_items", {})
+    bin_ids = {bid: str(i) for i, bid in enumerate(bin_items, start=2)}
     for bid, item in bin_items.items():
         if item.get("item_type") == "folder":
             continue
@@ -109,7 +117,9 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
             "out": frames_to_mlt_clock(dur_frames - 1, fps),
         })
         ET.SubElement(prod, "property", {"name": "length"}).text = str(dur_frames)
-        ET.SubElement(prod, "property", {"name": "kdenlive:id"}).text = str(bid)
+        ET.SubElement(prod, "property", {"name": "kdenlive:id"}).text = bin_ids[bid]
+        ET.SubElement(prod, "property", {"name": "kdenlive:control_uuid"}).text = f"{{{uuid.uuid5(sequence_uuid, bid)}}}"
+        ET.SubElement(prod, "property", {"name": "kdenlive:folderid"}).text = "-1"
         ET.SubElement(prod, "property", {"name": "kdenlive:clipname"}).text = str(item.get("name", bid))
 
         if item.get("item_type") == "color":
@@ -130,33 +140,45 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
             _append_effect_filter(prod, eff)
 
     # main_bin playlist
-    main_bin = ET.SubElement(mlt, "playlist", {"id": "main_bin"})
+    main_bin = ET.Element("playlist", {"id": "main_bin"})
+    for key in ("uuid", "activetimeline", "opensequences"):
+        ET.SubElement(main_bin, "property", {"name": f"kdenlive:docproperties.{key}"}).text = tractor_id
+    ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.documentid"}).text = str(sequence_uuid.int % 10**15)
+    ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.audioChannels"}).text = "2"
+    ET.SubElement(main_bin, "property", {"name": "kdenlive:sequenceFolder"}).text = "-1"
+    ET.SubElement(main_bin, "property", {"name": "xml_retain"}).text = "1"
     ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.version"}).text = "1.1"
     ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.kdenliveversion"}).text = "26.08.3"
     ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.profile"}).text = profile.profile_id
     ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.pixelcut_mcp"}).text = "1"
-    ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.guides"}).text = json.dumps(state.get("guides", []))
+    if state.get("brief") is not None:
+        ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.pixelcut_brief"}).text = json.dumps(state["brief"])
+    if state.get("floor") is not None:
+        ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.pixelcut_floor"}).text = json.dumps(state["floor"])
+    if state.get("critic_card") is not None:
+        ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.pixelcut_critic"}).text = json.dumps(state["critic_card"])
     ET.SubElement(main_bin, "property", {"name": "kdenlive:docproperties.subtitles"}).text = json.dumps(state.get("subtitles", []))
     for bid, item in bin_items.items():
         if item.get("item_type") != "folder":
             ET.SubElement(main_bin, "entry", {"producer": f"producer_{bid}"})
 
     # Active sequence tracks + clips
-    active_seq_id = state.get("active_sequence_id")
-    sequences = state.get("sequences", {})
-    seq = sequences.get(active_seq_id, {}) if sequences else {}
-    tracks = seq.get("tracks", [])
+    # Kdenlive orders tracks bottom up, with the A1/V1 pair at the boundary.
+    tracks = [t for t in reversed(seq["tracks"]) if t["kind"] == "audio"]
+    tracks.extend(t for t in seq["tracks"] if t["kind"] == "video")
+    track_index = {track["id"]: index for index, track in enumerate(tracks)}
     clips = seq.get("clips", [])
-    seq_duration = max(1, int(seq.get("duration_frames", int(fps * 5))))
 
     # Black background track
     black = ET.SubElement(mlt, "producer", {
         "id": "black_track",
         "in": "00:00:00.000",
-        "out": frames_to_mlt_clock(seq_duration, fps),
+        "out": last_frame,
     })
     ET.SubElement(black, "property", {"name": "resource"}).text = "black"
     ET.SubElement(black, "property", {"name": "mlt_service"}).text = "color"
+    ET.SubElement(black, "property", {"name": "kdenlive:playlistid"}).text = "black_track"
+    ET.SubElement(black, "property", {"name": "set.test_audio"}).text = "0"
 
     track_playlist_ids: list[tuple[dict[str, Any], str]] = []
     for trk in tracks:
@@ -174,6 +196,8 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
         cursor = 0
         for c in trk_clips:
             start_f = int(c["start_frame"])
+            if start_f < cursor:
+                raise ValueError(f"Overlapping clips on {tid} need a native mix track.")
             if start_f > cursor:
                 ET.SubElement(pl, "blank", {"length": frames_to_mlt_clock(start_f - cursor, fps)})
             in_f = int(c["in_frame"])
@@ -181,13 +205,13 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
             entry = ET.SubElement(pl, "entry", {
                 "producer": f"producer_{c['bin_id']}",
                 "in": frames_to_mlt_clock(in_f, fps),
-                "out": frames_to_mlt_clock(out_f, fps),
+                "out": frames_to_mlt_clock(out_f - 1, fps),
             })
-            ET.SubElement(entry, "property", {"name": "kdenlive:id"}).text = str(c["bin_id"])
+            ET.SubElement(entry, "property", {"name": "kdenlive:id"}).text = bin_ids[c["bin_id"]]
             if abs(float(c.get("speed", 1.0)) - 1.0) > 1e-4:
                 ET.SubElement(entry, "property", {"name": "warp_speed"}).text = str(c["speed"])
             for eff in c.get("effects", []):
-                _append_effect_filter(entry, eff)
+                _append_effect_filter(entry, eff, (in_f, out_f))
             cursor = start_f + max(1, out_f - in_f)
 
         # Track-level effects & volume
@@ -199,39 +223,83 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
         for eff in trk.get("effects", []):
             _append_effect_filter(pl, eff)
 
-        track_playlist_ids.append((trk, pl_id))
+        # The native track model expects two playlists for each track (A/B mixes).
+        alternate = ET.SubElement(mlt, "playlist", {"id": f"{pl_id}_mix"})
+        track = ET.SubElement(mlt, "tractor", {"id": f"track_{tid}"})
+        audio = trk["kind"] == "audio"
+        if audio:
+            for element in (alternate, track):
+                ET.SubElement(element, "property", {"name": "kdenlive:audio_track"}).text = "1"
+        ET.SubElement(track, "property", {"name": "kdenlive:track_name"}).text = trk.get("name", tid)
+        ET.SubElement(track, "property", {"name": "kdenlive:timeline_active"}).text = "1"
+        ET.SubElement(track, "property", {"name": "kdenlive:locked_track"}).text = str(int(bool(trk.get("locked"))))
+        hide = "video" if audio else "audio"
+        if trk.get("muted" if audio else "hidden"):
+            hide = "both"
+        for playlist in (pl, alternate):
+            ET.SubElement(track, "track", {"producer": playlist.attrib["id"], "hide": hide})
+        track_playlist_ids.append((trk, track.attrib["id"]))
 
     # Main sequence tractor
-    tractor_uuid = seq.get("uuid") or str(uuid.uuid4())
     tractor = ET.SubElement(mlt, "tractor", {
-        "id": f"tractor_{tractor_uuid}",
+        "id": tractor_id,
         "in": "00:00:00.000",
-        "out": frames_to_mlt_clock(seq_duration, fps),
+        "out": last_frame,
     })
-    ET.SubElement(tractor, "property", {"name": "kdenlive:uuid"}).text = f"{{{tractor_uuid}}}"
+    ET.SubElement(tractor, "property", {"name": "kdenlive:uuid"}).text = tractor_id
+    ET.SubElement(tractor, "property", {"name": "kdenlive:control_uuid"}).text = f"{{{uuid.uuid5(sequence_uuid, 'sequence')}}}"
+    ET.SubElement(tractor, "property", {"name": "kdenlive:producer_type"}).text = "17"
+    ET.SubElement(tractor, "property", {"name": "kdenlive:id"}).text = str(len(bin_ids) + 2)
+    ET.SubElement(tractor, "property", {"name": "kdenlive:folderid"}).text = "-1"
+    ET.SubElement(tractor, "property", {"name": "kdenlive:maxduration"}).text = str(seq_duration)
+    ET.SubElement(tractor, "property", {"name": "kdenlive:duration"}).text = frames_to_mlt_clock(seq_duration, fps)
+    groups: dict[str, list] = {}
+    for clip in clips:
+        if clip.get("group_id"):
+            groups.setdefault(clip["group_id"], []).append(clip)
+    group_data = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        pair = len(members) == 2 and any(c.get("audio_only") for c in members) and any(c.get("video_only") for c in members)
+        group_data.append({
+            "type": "AVSplit" if pair else "Normal",
+            "children": [{"type": "Leaf", "leaf": "clip", "data": f"{track_index[c['track_id']]}:{c['start_frame']}"} for c in members],
+        })
+    guides = [{"pos": g["frame"], "type": g.get("category", 0), "comment": g["comment"]} for g in state.get("guides", [])]
+    for key, value in {
+        "documentuuid": tractor_id, "tracksCount": len(tracks), "tracks": len(tracks),
+        "hasAudio": int(any(t["kind"] == "audio" for t in tracks)),
+        "hasVideo": int(any(t["kind"] == "video" for t in tracks)),
+        "activeTrack": track_index.get("V1", 0), "position": seq["playhead_frame"],
+        "zonein": seq["zone_in"], "zoneout": seq["zone_out"],
+        "guides": json.dumps(guides), "groups": json.dumps(group_data),
+    }.items():
+        ET.SubElement(tractor, "property", {"name": f"kdenlive:sequenceproperties.{key}"}).text = str(value)
     ET.SubElement(tractor, "property", {"name": "kdenlive:clipname"}).text = seq.get("name", "Sequence 1")
     ET.SubElement(tractor, "track", {"producer": "black_track"})
 
-    for idx, (trk, pl_id) in enumerate(track_playlist_ids, start=1):
-        attrib = {"producer": pl_id}
-        if trk["kind"] == "audio":
-            attrib["hide"] = "both" if trk.get("muted") else "video"
-        elif trk.get("hidden"):
-            attrib["hide"] = "both"
-        ET.SubElement(tractor, "track", attrib)
+    for _, track_id in track_playlist_ids:
+        ET.SubElement(tractor, "track", {"producer": track_id})
 
+    for idx, (trk, _) in enumerate(track_playlist_ids, start=1):
         if trk["kind"] == "audio":
             tr = ET.SubElement(tractor, "transition", {"id": f"mix_audio_{idx}"})
             ET.SubElement(tr, "property", {"name": "a_track"}).text = "0"
             ET.SubElement(tr, "property", {"name": "b_track"}).text = str(idx)
             ET.SubElement(tr, "property", {"name": "mlt_service"}).text = "mix"
+            ET.SubElement(tr, "property", {"name": "kdenlive_id"}).text = "mix"
+            ET.SubElement(tr, "property", {"name": "internal_added"}).text = "237"
             ET.SubElement(tr, "property", {"name": "always_active"}).text = "1"
             ET.SubElement(tr, "property", {"name": "sum"}).text = "1"
+            ET.SubElement(tr, "property", {"name": "accepts_blanks"}).text = "1"
         else:
             tr = ET.SubElement(tractor, "transition", {"id": f"blend_video_{idx}"})
             ET.SubElement(tr, "property", {"name": "a_track"}).text = "0"
             ET.SubElement(tr, "property", {"name": "b_track"}).text = str(idx)
             ET.SubElement(tr, "property", {"name": "mlt_service"}).text = "qtblend"
+            ET.SubElement(tr, "property", {"name": "kdenlive_id"}).text = "qtblend"
+            ET.SubElement(tr, "property", {"name": "internal_added"}).text = "237"
             ET.SubElement(tr, "property", {"name": "always_active"}).text = "1"
             ET.SubElement(tr, "property", {"name": "compositing"}).text = "0"
 
@@ -240,7 +308,7 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
         tr = ET.SubElement(tractor, "transition", {
             "id": comp["id"],
             "in": frames_to_mlt_clock(int(comp["start_frame"]), fps),
-            "out": frames_to_mlt_clock(int(comp["start_frame"]) + int(comp["duration_frames"]), fps),
+            "out": frames_to_mlt_clock(int(comp["start_frame"]) + int(comp["duration_frames"]) - 1, fps),
         })
         ET.SubElement(tr, "property", {"name": "mlt_service"}).text = comp.get("transition_id", "luma")
         ET.SubElement(tr, "property", {"name": "a_track"}).text = str(comp.get("a_track_index", 0))
@@ -253,18 +321,39 @@ def serialize_kdenlive_project(state: dict[str, Any], profile: VideoProfile) -> 
         _append_effect_filter(tractor, eff)
 
     # Embed machine-readable PixelCut MCP sidecar state for lossless round-trip in standalone mode
-    ET.SubElement(main_bin, "property", {"name": "pixelcut:mcp_state_json"}).text = json.dumps(state)
+    ET.SubElement(main_bin, "property", {"name": "pixelcut:mcp_state_json"}).text = json.dumps(state, allow_nan=False)
+    ET.SubElement(main_bin, "entry", {"producer": tractor_id, "in": "0", "out": "0"})
+    mlt.append(main_bin)
+    project = ET.SubElement(mlt, "tractor", {"id": "project", "in": "0", "out": last_frame})
+    ET.SubElement(project, "property", {"name": "kdenlive:projectTractor"}).text = "1"
+    ET.SubElement(project, "track", {"producer": tractor_id, "in": "0", "out": last_frame})
 
     rough = ET.tostring(mlt, encoding="utf-8")
     return minidom.parseString(rough).toprettyxml(indent="  ")
 
 
-def _append_effect_filter(parent: ET.Element, eff: dict[str, Any]) -> None:
+def _append_effect_filter(parent: ET.Element, eff: dict[str, Any], bounds: tuple[int, int] | None = None) -> None:
     flt = ET.SubElement(parent, "filter", {"id": eff.get("id", "filter")})
-    ET.SubElement(flt, "property", {"name": "mlt_service"}).text = str(eff.get("mlt_service") or eff.get("effect_id"))
-    ET.SubElement(flt, "property", {"name": "kdenlive_id"}).text = str(eff.get("effect_id"))
+    service = str(eff.get("mlt_service") or eff.get("effect_id"))
+    ET.SubElement(flt, "property", {"name": "mlt_service"}).text = service
+    effect_id = eff.get("effect_id") or service
+    ET.SubElement(flt, "property", {"name": "kdenlive_id"}).text = effect_id
     if not eff.get("enabled", True):
         ET.SubElement(flt, "property", {"name": "disable"}).text = "1"
+    if bounds and effect_id in {"fade_from_black", "fade_to_black", "fadein", "fadeout"}:
+        start, end = bounds
+        duration = min(end - start, max(1, int(eff["params"]["duration_frames"])))
+        entering = effect_id in {"fade_from_black", "fadein"}
+        first = start if entering else end - duration
+        flt.attrib.update({"in": str(first), "out": str(first + duration - 1)})
+        a, b = (0, 1) if entering else (1, 0)
+        if service == "volume":
+            ET.SubElement(flt, "property", {"name": "gain"}).text = str(a)
+            ET.SubElement(flt, "property", {"name": "end"}).text = str(b)
+        else:
+            ET.SubElement(flt, "property", {"name": "level"}).text = f"0={a};-1={b}"
+            ET.SubElement(flt, "property", {"name": "alpha"}).text = "1"
+        return
     for k, v in eff.get("params", {}).items():
         ET.SubElement(flt, "property", {"name": str(k)}).text = str(v)
     for k, kf_str in eff.get("keyframes", {}).items():

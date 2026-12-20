@@ -67,6 +67,8 @@ def _default_state(profile_id: str = "atsc_1080p_30", name: str = "Untitled Pixe
             }
         },
         "active_sequence_id": seq_id,
+        "brief": None,
+        "floor": None,
         "guides": [],
         "subtitles": [],
         "subtitle_style": {
@@ -328,6 +330,10 @@ class MltStandaloneBackend(EditorBackend):
             "duration_frames": seq["duration_frames"],
             "duration_sec": round(seq["duration_frames"] / prof.fps, 3),
             "guides_count": len(self._state["guides"]),
+            "brief": self._state.get("brief"),
+            "floor": self._state.get("floor"),
+            "critic_card": self._state.get("critic_card"),
+            "critic_pending": bool(self._state.get("critic_pending")),
             "subtitles_count": len(self._state["subtitles"]),
             "undo": self._undo.history(),
         }
@@ -369,6 +375,44 @@ class MltStandaloneBackend(EditorBackend):
             "size_bytes": p.stat().st_size,
             "backup_path": str(backup) if backup else None,
         }
+
+    def _rpc_project_set_brief(self, params: dict[str, Any]) -> dict[str, Any]:
+        brief = {
+            "title": str(params.get("title") or self._state.get("name") or ""),
+            "tone": str(params.get("tone") or ""),
+            "target_seconds": float(params.get("target_seconds") or 0),
+            "their_words": bool(params.get("their_words", True)),
+            "music_off_the_line": bool(params.get("music_off_the_line", True)),
+            "hold_pauses": bool(params.get("hold_pauses", True)),
+            "max_pause_sec": float(params.get("max_pause_sec") if params.get("max_pause_sec") is not None else 2),
+        }
+        self._state["brief"] = brief
+        return {"ok": True, "brief": brief}
+
+    def _rpc_project_set_floor(self, params: dict[str, Any]) -> dict[str, Any]:
+        floor = {"scraps": list(params.get("scraps") or [])}
+        self._state["floor"] = floor
+        return {"ok": True, "floor": floor}
+
+    def _rpc_project_set_critic(self, params: dict[str, Any]) -> dict[str, Any]:
+        card = {
+            "lines": list(params.get("lines") or []),
+            "model": str(params.get("model") or ""),
+            "pending": True,
+        }
+        self._state["critic_card"] = card
+        self._state["critic_pending"] = True
+        return {"ok": True, "card": card}
+
+    def _rpc_project_answer_critic(self, params: dict[str, Any]) -> dict[str, Any]:
+        self._state["critic_pending"] = False
+        card = self._state.get("critic_card") or {}
+        card["pending"] = False
+        card["accepted"] = bool(params.get("accepted"))
+        if params.get("line") is not None:
+            card["accepted_line"] = params["line"]
+        self._state["critic_card"] = card
+        return {"ok": True, "card": card}
 
     def _rpc_project_set_profile(self, params: dict[str, Any]) -> dict[str, Any]:
         prof = self.catalog.resolve_profile(str(params["profile_id"]))

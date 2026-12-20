@@ -251,6 +251,8 @@ RpcResult McpDispatcher::dispatchOnMainThread(const QString &method, const QJson
         res = handleProjectSave(params);
     } else if (method == QLatin1String("project.set_profile")) {
         res = handleProjectSetProfile(params);
+    } else if (method == QLatin1String("project.set_floor")) {
+        res = handleProjectSetFloor(params);
     } else if (method == QLatin1String("project.otio_export")) {
         res = handleProjectOtioExport(params);
     } else if (method == QLatin1String("bin.import_media")) {
@@ -546,6 +548,17 @@ RpcResult McpDispatcher::handleProjectSetProfile(const QJsonObject &params)
         return RpcResult::failure(kErrInvalidParams, QStringLiteral("Profile not found: %1").arg(profileId));
     }
     return RpcResult::success({{QStringLiteral("ok"), true}, {QStringLiteral("profile_id"), pCore->getCurrentProfilePath()}});
+}
+
+RpcResult McpDispatcher::handleProjectSetFloor(const QJsonObject &params)
+{
+    if (!pCore || !pCore->currentDoc()) {
+        return RpcResult::failure(kErrInternal, QStringLiteral("No project is open."));
+    }
+    const QJsonObject floor{{QStringLiteral("scraps"), params.value(QStringLiteral("scraps")).toArray()}};
+    pCore->currentDoc()->setDocumentProperty(QStringLiteral("pixelcut_floor"),
+                                             QString::fromUtf8(QJsonDocument(floor).toJson(QJsonDocument::Compact)));
+    return RpcResult::success({{QStringLiteral("ok"), true}, {QStringLiteral("floor"), floor}});
 }
 
 RpcResult McpDispatcher::handleProjectOtioExport(const QJsonObject &params)

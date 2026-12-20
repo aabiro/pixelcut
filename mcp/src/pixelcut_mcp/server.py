@@ -23,6 +23,11 @@ from . import BRAND_DISPLAY_NAME, BRAND_SLUG
 from .backend import EditorBackend, MltStandaloneBackend, NativeBridgeBackend, discover_running_instances
 from .catalog import KdenliveCatalog
 from .config import RuntimeConfig
+from .critic import accept_line, refuse_card, write_card
+from .director import assemble as director_assemble_cut
+from .director import drop_span as director_drop_span
+from .director import hold_span as director_hold_span
+from .director import screen as director_screen_cut
 from .perception import VideoPerceptionEngine
 from .recipes import STYLE_RECIPES
 
@@ -221,7 +226,8 @@ def create_mcp_server(config: Optional[RuntimeConfig] = None) -> tuple[MCPServer
         return (
             f"Create a dialogue-driven rough cut from '{media_path}' ({goal}).\n"
             "1. Import media with `bin_import_media` and transcribe via `subtitle_transcribe`.\n"
-            "2. Review the timestamped transcript and `media_analyze_footage` audio RMS profile to eliminate silences/stumbles.\n"
+            "2. Review the timestamped transcript and `media_analyze_footage` audio RMS profile. "
+            "Drop stumbles. Hold a silence when the brief marks that pause as the beat.\n"
             "3. Assemble the cleanest narrative cuts atomically using `timeline_execute_plan`.\n"
             "4. Optionally add clean captions and verify frames via `timeline_preview_frame`."
         )
@@ -920,6 +926,73 @@ def create_mcp_server(config: Optional[RuntimeConfig] = None) -> tuple[MCPServer
             transcribe=transcribe,
             target_segment_sec=target_segment_sec,
         )
+
+    @mcp.tool()
+    def director_assemble(
+        path: str,
+        target_seconds: float = 20.0,
+        project_path: Optional[str] = None,
+        name: str = "PixelCut",
+        hold_pauses: bool = True,
+        max_pause_sec: float = 2.0,
+        profile_id: str = "atsc_1080p_30",
+        detect_scenes: bool = True,
+        tone: str = "",
+    ) -> dict[str, Any]:
+        """Lay a beginning, middle, and end from one file onto the timeline and save a `.kdenlive` project.
+
+        The plan is one undo. Quiet spans after a line are held when `hold_pauses` is set, up to
+        `max_pause_sec`, and they stop before the next act. The saved project is the file the PixelCut window opens.
+        """
+        return director_assemble_cut(
+            session,
+            path,
+            target_seconds=target_seconds,
+            project_path=project_path,
+            name=name,
+            hold_pauses=hold_pauses,
+            max_pause_sec=max_pause_sec,
+            profile_id=profile_id,
+            detect_scenes=detect_scenes,
+            tone=tone,
+        )
+
+    @mcp.tool()
+    def director_screen(save: bool = True) -> dict[str, Any]:
+        """Look at each span on the timeline and write a measured note plus a guide mark.
+
+        Notes report length, brightness, and sharpness. A dark, soft, or very short span is flagged.
+        The note does not decide whether the cut should stay.
+        """
+        return director_screen_cut(session, save=save)
+
+    @mcp.tool()
+    def director_critic(model: str = "qwen2.5:7b") -> dict[str, Any]:
+        """Ask the lobby critic for a card of at most three lines. The timeline does not change."""
+        notes = director_screen_cut(session, save=True)["notes"]
+        card = write_card(session, notes, model=model)
+        card.pop("prompt", None)
+        return card
+
+    @mcp.tool()
+    def director_refuse() -> dict[str, Any]:
+        """Refuse the card. The timeline stays as it is."""
+        return refuse_card(session)
+
+    @mcp.tool()
+    def director_accept(index: int = 0) -> dict[str, Any]:
+        """Accept one line of the card and apply that single change. One undo removes it."""
+        return accept_line(session, index=index)
+
+    @mcp.tool()
+    def director_hold(guide: str = "beginning", extra_sec: float = 0.5) -> dict[str, Any]:
+        """Hold the marked span a little longer, using source that was left on the clip. One undo."""
+        return director_hold_span(session, guide, extra_sec=extra_sec)
+
+    @mcp.tool()
+    def director_drop(guide: str = "middle") -> dict[str, Any]:
+        """Drop the marked span and close the gap. One undo puts it back."""
+        return director_drop_span(session, guide)
 
     @mcp.tool()
     def media_extract_contact_sheet(

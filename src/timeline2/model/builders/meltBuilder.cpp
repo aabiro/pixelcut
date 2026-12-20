@@ -616,6 +616,12 @@ bool constructTimelineFromMelt(const std::shared_ptr<TimelineItemModel> &timelin
 
 void checkProjectWarnings()
 {
+    if (qApp->property("pixelcutHouse").toBool()) {
+        if (!m_notesLog.isEmpty()) {
+            pCore->projectManager()->slotAddTextNote(m_notesLog.join(QStringLiteral("<br/>")));
+        }
+        return;
+    }
     if (!qEnvironmentVariableIsSet("MLT_TESTS")) {
         if (!m_notesLog.isEmpty()) {
             m_notesLog.prepend(i18n("Errors found when opening project file (%1)", QDateTime::currentDateTime().toString()));

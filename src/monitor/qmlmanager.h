@@ -9,6 +9,7 @@
 
 #include "definitions.h"
 
+class QQuickItem;
 class QQuickWidget;
 class Monitor;
 class VideoWidget;
@@ -38,13 +39,29 @@ private:
     Monitor *m_monitor;
     SceneType::MonitorSceneType m_sceneType;
     bool m_sceneChangeBlocked{false};
+    void houseMessage(const QString &message);
 
 public Q_SLOTS:
     void blockSceneChange(bool block);
 
+    /** Fill the program card from the brief and critic stored on the project. */
+    void applyHouseProgram(QQuickItem *root);
+
 private Q_SLOTS:
     void effectPolygonChanged();
     void effectRotoChanged(const QVariant&,const QVariant&);
+    /** Play the locked zone. The house calls this when you take your seat. */
+    void houseTakeSeat();
+    void housePlayPause();
+    void houseSeek(int frame);
+    void houseShowProgram();
+    void houseHold();
+    void houseStackChanged();
+    void houseDrop();
+    void houseAskCritic();
+    void houseAccept(int index);
+    void houseRefuse();
+    void housePremiere();
 
 Q_SIGNALS:
     void effectPointsChanged(const QVariantList &);

@@ -2559,7 +2559,11 @@ bool Monitor::effectSceneDisplayed(SceneType::MonitorSceneType effectType)
 
 void Monitor::slotSetVolume(int volume)
 {
+    volume = qBound(0, volume, 100);
     KdenliveSettings::setVolume(volume);
+    if (m_qmlManager->sceneType() == SceneType::MonitorSceneHouse) {
+        setQmlProperty(QStringLiteral("volume"), volume);
+    }
     double renderVolume = m_glMonitor->volume();
     m_glMonitor->setVolume(volume / 100.0);
     if (renderVolume > 0 && volume > 0) {
@@ -2810,8 +2814,17 @@ QSize Monitor::profileSize() const
     return m_glMonitor->profileSize();
 }
 
+void Monitor::openHouse()
+{
+    loadQmlScene(SceneType::MonitorSceneHouse);
+}
+
 void Monitor::loadQmlScene(SceneType::MonitorSceneType type, const QVariant &sceneData, bool resetProperties)
 {
+    if (type == SceneType::MonitorSceneDefault && m_id == Kdenlive::ProjectMonitor && qApp->property("pixelcutHouse").toBool()
+        && pCore->currentDoc()) {
+        type = SceneType::MonitorSceneHouse;
+    }
     if (type == m_qmlManager->sceneType()) {
         if (sceneData.isNull() && !resetProperties) {
             if (type == SceneType::MonitorSceneRoto) {
